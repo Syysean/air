@@ -6,6 +6,8 @@
 #include "Logging/MessageLog.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "Vehicles/Rov/RovObstacleField.h"
+#include "Vehicles/Rov/RovStatusHUD.h"
 
 #include "AirBlueprintLib.h"
 #include "vehicles/rov/api/RovApiBase.hpp"
@@ -22,6 +24,35 @@ void ASimModeWorldRov::BeginPlay()
 
     //let base class setup physics world
     initializeForPlay();
+
+    // 障碍物场景（7.3.2）：管道 / 框架 / 礁石，可被关卡里手动摆放的实例替代
+    if (bSpawnObstacleField && GetWorld()) {
+        FActorSpawnParameters SpawnParams;
+        SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        ARovObstacleField* Field = GetWorld()->SpawnActor<ARovObstacleField>(ARovObstacleField::StaticClass(), FTransform::Identity, SpawnParams);
+        if (Field) {
+            // 以 ROV 出生点为锚点，保证视觉代理与 MJCF 里的碰撞几何体位置一致
+            TArray<AActor*> Pawns;
+            getExistingVehiclePawns(Pawns);
+            if (Pawns.Num() > 0 && Pawns[0]) {
+                Field->AnchorActor = Pawns[0];
+                Field->Rebuild();
+            }
+        }
+        UE_LOG(LogTemp, Log, TEXT("[RovScene] 障碍物场已生成：%s"), Field ? TEXT("成功") : TEXT("失败"));
+    }
+
+    // Status HUD + force/velocity vectors (3.4 / 7.3.1).
+    // In dual mode (SimMode: "Multirotor+Rov") the ROV uses its own API server and
+    // physics/rendering unchanged, but the primary viewport HUD belongs to the primary
+    // (Multirotor) SimMode's SimHUDWidget; skip RovStatusHUD to avoid stealing it.
+    const bool is_dual_mode = getSettings().simmode_names.size() > 1;
+    if (bSpawnStatusHUD && !is_dual_mode && GetWorld()) {
+        if (APlayerController* PC = GetWorld()->GetFirstPlayerController()) {
+            PC->ClientSetHUD(ARovStatusHUD::StaticClass());
+            UE_LOG(LogTemp, Log, TEXT("[RovScene] 实时状态面板已启用"));
+        }
+    }
 }
 
 void ASimModeWorldRov::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -110,9 +141,17 @@ std::unique_ptr<msr::airlib::ApiServerBase> ASimModeWorldRov::createApiServer() 
 #ifdef AIRLIB_NO_RPC
     return ASimModeBase::createApiServer();
 #else
-    UE_LOG(LogTemp, Log, TEXT("SimModeWorldRov: Api server started on port %d"), getSettings().api_port);
+    // In dual mode (SimMode: "Multirotor+Rov") the ROV uses the dedicated port rov_api_port
+    // to avoid colliding with the primary Multirotor API server (api_port, default 41451);
+    // single Rov mode keeps using api_port (behavior identical to the existing version).
+    const auto& settings = getSettings();
+    int rov_port = settings.api_port;
+    if (settings.simmode_names.size() > 1) {
+        rov_port = settings.rov_api_port;
+    }
+    UE_LOG(LogTemp, Log, TEXT("SimModeWorldRov: Api server started on port %d"), rov_port);
     return std::unique_ptr<msr::airlib::ApiServerBase>(new msr::airlib::RovRpcLibServer(
-        getApiProvider(), getSettings().api_server_address, getSettings().api_port));
+        getApiProvider(), settings.api_server_address, rov_port));
 #endif
 }
 

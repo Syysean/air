@@ -5,6 +5,8 @@
 #define msr_airlib_rov_body_params_hpp
 
 #include "common/Common.hpp"
+#include "common/Settings.hpp"
+#include "common/AirSimSettings.hpp"
 #include "RotorTiltableParams.hpp"
 #include "AeroParams.hpp"
 #include "sensors/SensorCollection.hpp"
@@ -60,6 +62,16 @@ namespace airlib
             real_T restitution = 0.55f; // value of 1 would result in perfectly elastic collisions, 0 would be completely inelastic.
             real_T friction = 0.5f;
             AeroParams aero_params;
+
+            // Underwater Fossen Dynamics & Depth Safety Parameters
+            real_T z_bed = -30.0f; // Seabed depth limit (meters, default -30m)
+            real_T bed_stiffness = 2000.0f; // Soft boundary spring stiffness kp (N/m)
+            real_T bed_damping = 300.0f; // Soft boundary contact damping kd (N*s/m)
+            real_T bed_contact_margin = 0.5f; // Cushion transition margin before bed (m)
+            real_T bed_clamp_margin = 0.3f; // Hard clamp threshold margin (m)
+            bool enable_depth_clamp = true; // Whether seabed depth safety boundary is active
+            bool enable_neutral_buoyancy = true; // Whether neutral buoyancy model is active
+            bool enable_hydrodynamic_damping = true; // Whether fluid damping is active
         };
 
     protected: //must override by derived class
@@ -76,6 +88,8 @@ namespace airlib
             sensors_.clear();
 
             setupParams();
+
+            loadSettings(vehicle_setting);
 
             addSensorsFromSettings(vehicle_setting);
         }
@@ -105,6 +119,50 @@ namespace airlib
         }
 
     protected:
+        void loadSettings(const AirSimSettings::VehicleSetting* vehicle_setting)
+        {
+            if (vehicle_setting && !vehicle_setting->vehicle_name.empty()) {
+                Settings vehicles_child;
+                if (Settings::singleton().getChild("Vehicles", vehicles_child)) {
+                    Settings child;
+                    if (vehicles_child.getChild(vehicle_setting->vehicle_name, child)) {
+                        readParamSettings(child);
+                    }
+                }
+            }
+            // Also check global settings root
+            readParamSettings(Settings::singleton());
+        }
+
+        void readParamSettings(const Settings& settings)
+        {
+            if (settings.hasKey("ZBed"))
+                params_.z_bed = settings.getFloat("ZBed", params_.z_bed);
+            else if (settings.hasKey("z_bed"))
+                params_.z_bed = settings.getFloat("z_bed", params_.z_bed);
+            else if (settings.hasKey("Z_bed"))
+                params_.z_bed = settings.getFloat("Z_bed", params_.z_bed);
+            else if (settings.hasKey("BedZ"))
+                params_.z_bed = settings.getFloat("BedZ", params_.z_bed);
+
+            if (settings.hasKey("EnableDepthClamp"))
+                params_.enable_depth_clamp = settings.getBool("EnableDepthClamp", params_.enable_depth_clamp);
+            if (settings.hasKey("BedStiffness"))
+                params_.bed_stiffness = settings.getFloat("BedStiffness", params_.bed_stiffness);
+            if (settings.hasKey("BedDamping"))
+                params_.bed_damping = settings.getFloat("BedDamping", params_.bed_damping);
+            if (settings.hasKey("BedContactMargin"))
+                params_.bed_contact_margin = settings.getFloat("BedContactMargin", params_.bed_contact_margin);
+            if (settings.hasKey("BedClampMargin"))
+                params_.bed_clamp_margin = settings.getFloat("BedClampMargin", params_.bed_clamp_margin);
+            if (settings.hasKey("EnableNeutralBuoyancy"))
+                params_.enable_neutral_buoyancy = settings.getBool("EnableNeutralBuoyancy", params_.enable_neutral_buoyancy);
+            if (settings.hasKey("EnableHydrodynamicDamping"))
+                params_.enable_hydrodynamic_damping = settings.getBool("EnableHydrodynamicDamping", params_.enable_hydrodynamic_damping);
+            if (settings.hasKey("OffZ"))
+                params_.off_z = settings.getFloat("OffZ", static_cast<float>(params_.off_z));
+        }
+
         //TODO: is there a way to read params in from vehicle_setting?
         /*
         static void computeInertiaMatrix(Matrix3x3r& inertia, const Vector3r& body_box, const vector<RotorPose>& rotor_poses,
@@ -154,11 +212,11 @@ namespace airlib
             // A) Vertical Rotors (r1-r4)
 
             // r1 - front right rotor
-            Vector3r r1_pos(0.1, 0.1, 0.0); //position
-            Vector3r r1_norm(0.0, 0.0, -1.0); //direction (upwards)
-            Vector3r r1_rot(0.0, -1.0, 0.0); //Tilting axis (if it tilts)
+            Vector3r r1_pos(0.1f, 0.1f, 0.0f); //position
+            Vector3r r1_norm(0.0f, 0.0f, -1.0f); //direction (upwards)
+            Vector3r r1_rot(0.0f, -1.0f, 0.0f); //Tilting axis (if it tilts)
             bool r1_fixed = true; //No tilting
-            real_T r1_max = 0.0;
+            real_T r1_max = 0.0f;
             RotorTurningDirection r1_direction = RotorTurningDirection::RotorTurningDirectionCW;
             RotorTiltableParams r1_params = RotorTiltableParams();
             r1_params.rotor_params.calculateMaxThrust();
@@ -166,11 +224,11 @@ namespace airlib
             params.rotor_configs.push_back(r1_config);
 
             //r2 - front left rotor
-            Vector3r r2_pos(0.1, -0.1, 0.f);
-            Vector3r r2_norm(0.f, 0.f, -1.0);
+            Vector3r r2_pos(0.1f, -0.1f, 0.f);
+            Vector3r r2_norm(0.f, 0.f, -1.0f);
             Vector3r r2_rot(0.f, 1.f, 0.f);
             bool r2_fixed = true;
-            real_T r2_max = 0.0;
+            real_T r2_max = 0.0f;
             RotorTurningDirection r2_direction = RotorTurningDirection::RotorTurningDirectionCCW;
             RotorTiltableParams r2_params = RotorTiltableParams();
             r2_params.rotor_params.calculateMaxThrust();
@@ -178,8 +236,8 @@ namespace airlib
             params.rotor_configs.push_back(r2_config);
 
             //r3 - rear left rotor
-            Vector3r r3_pos(-0.1, -0.1, 0.f); //position
-            Vector3r r3_norm(0.f, 0.f, -1.0); //direction (upwards)
+            Vector3r r3_pos(-0.1f, -0.1f, 0.f); //position
+            Vector3r r3_norm(0.f, 0.f, -1.0f); //direction (upwards)
             Vector3r r3_rot(1.f, 0.f, 0.f); //Tilting axis (if it tilts)
             bool r3_fixed = true; //No tilting
             real_T r3_max = 0.f;
@@ -190,8 +248,8 @@ namespace airlib
             params.rotor_configs.push_back(r3_config);
 
             //r4 - rear right rotor
-            Vector3r r4_pos(-0.1, 0.1, 0.f);
-            Vector3r r4_norm(0.f, 0.f, -1.0);
+            Vector3r r4_pos(-0.1f, 0.1f, 0.f);
+            Vector3r r4_norm(0.f, 0.f, -1.0f);
             Vector3r r4_rot(1.f, 0.f, 0.f); //this gets ignored
             bool r4_fixed = true;
             real_T r4_max = 0.f;
@@ -204,8 +262,8 @@ namespace airlib
             //Horizontal rotors   (r5-r6)
 
             //r5 - front right rotor
-            Vector3r r5_pos(0.1, 0.1, 0.f);
-            Vector3r r5_norm(0.5, -0.5, 0.0);
+            Vector3r r5_pos(0.1f, 0.1f, 0.f);
+            Vector3r r5_norm(0.5f, -0.5f, 0.0f);
             Vector3r r5_rot(1.f, 0.f, 0.f); //this gets ignored
             bool r5_fixed = true;
             real_T r5_max = 0.f;
@@ -217,8 +275,8 @@ namespace airlib
             params.rotor_configs.push_back(r5_config);
 
             //r6 - front right rotor
-            Vector3r r6_pos(0.1, -0.1, 0.f);
-            Vector3r r6_norm(0.5, 0.5, 0.0);
+            Vector3r r6_pos(0.1f, -0.1f, 0.f);
+            Vector3r r6_norm(0.5f, 0.5f, 0.0f);
             Vector3r r6_rot(1.f, 0.f, 0.f); //this gets ignored
             bool r6_fixed = true;
             real_T r6_max = 0.f;
@@ -230,8 +288,8 @@ namespace airlib
             params.rotor_configs.push_back(r6_config);
 
             //r7 - front right rotor
-            Vector3r r7_pos(-0.1, -0.1, 0.f);
-            Vector3r r7_norm(-0.5, 0.5, 0.0);
+            Vector3r r7_pos(-0.1f, -0.1f, 0.f);
+            Vector3r r7_norm(-0.5f, 0.5f, 0.0f);
             Vector3r r7_rot(1.f, 0.f, 0.f); //this gets ignored
             bool r7_fixed = true;
             real_T r7_max = 0.f;
@@ -243,8 +301,8 @@ namespace airlib
             params.rotor_configs.push_back(r7_config);
 
             //r8 - front right rotor
-            Vector3r r8_pos(-0.1, 0.1, 0.f);
-            Vector3r r8_norm(-0.5, -0.5, 0.0);
+            Vector3r r8_pos(-0.1f, 0.1f, 0.f);
+            Vector3r r8_norm(-0.5f, -0.5f, 0.0f);
             Vector3r r8_rot(1.f, 0.f, 0.f); //this gets ignored
             bool r8_fixed = true;
             real_T r8_max = 0.f;
@@ -262,7 +320,7 @@ namespace airlib
             params.aero_params = AeroParams(); //Aerodynamics params
 
             //params.off_z = 0.02;                //offset in z direction between the centre of bouyancy COB and centre of mass COM
-            params.off_z = 0.02;
+            params.off_z = 0.02f;
 
             //Hydrodynamic cofeceients
 
@@ -297,6 +355,16 @@ namespace airlib
             params.damping_angular_q.x() = -1.55f;
             params.damping_angular_q.y() = -1.55f;
             params.damping_angular_q.z() = -1.55f;
+
+            // Safe depth limit and seabed contact parameters
+            params.z_bed = -30.0f;
+            params.bed_stiffness = 2000.0f;
+            params.bed_damping = 300.0f;
+            params.bed_contact_margin = 0.5f;
+            params.bed_clamp_margin = 0.3f;
+            params.enable_depth_clamp = true;
+            params.enable_neutral_buoyancy = true;
+            params.enable_hydrodynamic_damping = true;
 
             /*                  
             params.body_box.x() = 0.180f;
